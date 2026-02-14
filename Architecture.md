@@ -130,6 +130,19 @@ Facts are stored with these properties:
 | `pattern` | `Observation` | "Usually wakes at 7am" |
 | `correction` | `Learning` | "100 ppm NOx is normal, not high" |
 
+**Shodh API Usage:**
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| `remember` | `POST /api/remember` | Store a single fact |
+| `rememberBatch` | `POST /api/remember/batch` | Store multiple facts in one call |
+| `recall` | `POST /api/recall` | Semantic search for facts |
+| `recallByTags` | `POST /api/recall/tags` | Retrieve facts by tag (used by `getFacts()`) |
+| `getProactiveContext` | `POST /api/proactive_context` | Graph-based spreading activation (co-accessed memories activate each other) |
+| `reinforce` | `POST /api/reinforce` | Hebbian learning -- strengthen retrieved facts |
+| `forget` | `POST /api/forget` | Delete a specific memory |
+
+
 ### Conversation History (In-Memory)
 
 Short-term conversation context is stored in a `Map<string, ConversationMessage[]>` inside `ShodhMemoryStore`:
@@ -231,12 +244,18 @@ After each chat response, the system runs a fire-and-forget fact extraction:
 
 1. The full conversation exchange (user message + AI response) is sent to the same LLM model
 2. The extractor asks the LLM to identify factual information worth remembering
-3. Each extracted fact includes:
+3. The extraction prompt includes explicit DO NOT rules with concrete bad examples (transient device states, assistant actions, troubleshooting observations) and a "if in doubt, return []" rule
+4. Each extracted fact includes:
    - `content` -- the fact text
    - `category` -- one of the six categories
    - `confidence` -- how confident the extraction is (0-1)
    - `replaces` -- ID of an existing fact this new fact supersedes (smart replacement)
-4. New facts are stored in Shodh; replaced facts are deleted
+5. A code-level filter rejects garbage that slips past the prompt:
+   - Facts shorter than 10 characters
+   - Facts containing transient-state patterns ("currently", "right now", "was just", etc.)
+   - Facts with confidence below 0.5
+   - Skipped facts are logged at debug level with `[filter]` prefix
+6. Remaining facts are stored in Shodh via a single batch call (`/api/remember/batch`); replaced facts are deleted
 
 **Smart replacement** is critical for handling corrections. If the user previously said "normal temperature is 20C" and later says "actually, 21C is normal", the extractor identifies that the new fact replaces the old one, preventing contradictory facts from accumulating.
 
