@@ -7,6 +7,7 @@
 
 **Reference**
 - [Architecture](Architecture)
+- [Custom Prompts](Custom-Prompts)
 - [Troubleshooting](Troubleshooting)
 
 ---
