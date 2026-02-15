@@ -195,15 +195,55 @@ Open the Assist panel in HA (the chat icon in the sidebar or the voice button) a
 
 ## Updating
 
-To update to a newer version:
+To check for updates and apply them:
 
 ```bash
 cd home-mind
-git pull
-./scripts/deploy.sh
+./scripts/update.sh
 ```
 
-The deploy script rebuilds and restarts both containers. For the HA integration, update via HACS or re-copy the files and restart Home Assistant.
+The update script will:
+
+1. **Fetch** the latest changes from GitHub
+2. **Show you what changed** -- commit messages and affected files
+3. **Ask for confirmation** before applying anything
+
+```
+Home Mind Update
+================
+
+Checking for updates...
+
+Updates available (3 commit(s)):
+----------------------------------------------
+cf83c34 feat: Add update.sh script for user self-service updates
+761adab fix: Improve fact extraction quality
+2cb0fd6 docs: Add Custom Prompts wiki page
+----------------------------------------------
+
+Files changed:
+ scripts/update.sh              | 74 ++++++++++++++++++
+ src/.../extraction-prompt.ts   |  9 ++-
+ src/.../tool-handler.ts        | 16 ++++
+ 3 files changed, 98 insertions(+), 1 deletion(-)
+
+Apply update and redeploy? [y/N]
+```
+
+If you confirm, it pulls the changes and runs `deploy.sh` automatically -- rebuilding and restarting both containers.
+
+If you choose not to update, nothing is changed.
+
+### Updating the HA Integration
+
+The server and the HA integration are updated separately:
+
+- **Server**: Use `update.sh` as described above
+- **HA integration (HACS)**: Open HACS in Home Assistant, check for updates to "Home Mind", and install. Then restart HA.
+- **HA integration (manual)**: Re-copy the integration files and restart HA:
+  ```bash
+  cp -r src/ha-integration/custom_components/home_mind /path/to/ha-config/custom_components/
+  ```
 
 ## Next Steps
 
