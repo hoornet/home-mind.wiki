@@ -247,6 +247,9 @@ Both services should show `Up (healthy)`.
 # List all facts for the default user
 curl http://localhost:3100/api/memory/default
 
+# Delete a specific fact by ID
+curl -X DELETE http://localhost:3100/api/memory/default/facts/<fact-id>
+
 # Delete all facts (start fresh)
 curl -X DELETE http://localhost:3100/api/memory/default
 ```
