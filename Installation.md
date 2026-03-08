@@ -66,7 +66,7 @@ After extraction, you should have two files in `docker/shodh/`:
 The deploy script will:
 1. Check that `.env` exists
 2. Auto-generate `SHODH_API_KEY` if not set
-3. Build both Docker images (Shodh and server)
+3. Build Docker images (Shodh, server, and optionally the app)
 4. Start the containers
 5. Verify the API health check
 
@@ -84,6 +84,7 @@ API available at: http://localhost:3100
 |---------|-----------|------|-------------|
 | Shodh Memory | `home-mind-shodh` | 3030 | Cognitive memory backend |
 | Home Mind Server | `home-mind-server` | 3100 | API server (Express/TypeScript) |
+| Home Mind App | `home-mind-app` | 4174 | PWA frontend (optional) |
 
 The server depends on Shodh and will not start until Shodh passes its health check.
 
@@ -207,28 +208,6 @@ The update script will:
 1. **Fetch** the latest changes from GitHub
 2. **Show you what changed** -- commit messages and affected files
 3. **Ask for confirmation** before applying anything
-
-```
-Home Mind Update
-================
-
-Checking for updates...
-
-Updates available (3 commit(s)):
-----------------------------------------------
-cf83c34 feat: Add update.sh script for user self-service updates
-761adab fix: Improve fact extraction quality
-2cb0fd6 docs: Add Custom Prompts wiki page
-----------------------------------------------
-
-Files changed:
- scripts/update.sh              | 74 ++++++++++++++++++
- src/.../extraction-prompt.ts   |  9 ++-
- src/.../tool-handler.ts        | 16 ++++
- 3 files changed, 98 insertions(+), 1 deletion(-)
-
-Apply update and redeploy? [y/N]
-```
 
 If you confirm, it pulls the changes and runs `deploy.sh` automatically -- rebuilding and restarting both containers.
 

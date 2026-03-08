@@ -36,8 +36,44 @@ Plus the API key for your chosen provider (see below).
 | `LOG_LEVEL` | `info` | Logging level: `debug`, `info`, `warn`, `error`. |
 | `HA_SKIP_TLS_VERIFY` | `false` | Set to `true` to skip TLS certificate verification for self-signed HA certs. |
 | `MEMORY_TOKEN_LIMIT` | `1500` | Maximum tokens of remembered facts included in each prompt. Increase if the AI seems to forget things; decrease if prompts are too long. |
+| `MEMORY_CLEANUP_INTERVAL_HOURS` | `6` | How often the memory cleanup job runs (hours). Set to `0` to disable. |
 | `CUSTOM_PROMPT` | -- | Server-level default custom system prompt. See [Custom Prompt](#custom-prompt). |
+| `DEVICE_OVERRIDES` | -- | JSON map of per-entity capability overrides (see [Device Overrides](#device-overrides)). |
 | `SHODH_DATA_PATH` | -- | Absolute path to an existing Shodh data directory. If not set, Docker uses a named volume. |
+| `TZ` | `Europe/Prague` | Timezone for the Docker container. Node.js uses this for `toLocaleString()` so the LLM sees correct local time. |
+
+### Conversation History
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `CONVERSATION_STORAGE` | `memory` | `memory` (lost on restart) or `sqlite` (persistent). |
+| `CONVERSATION_DB_PATH` | `/data/conversations.db` | SQLite database path (only used when `CONVERSATION_STORAGE=sqlite`). |
+
+### App / API Access
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `CORS_ORIGINS` | -- | Comma-separated allowed origins (e.g., `http://localhost:5173,https://app.example.com`). |
+| `API_TOKEN` | -- | Bearer token for API auth. When unset, no auth is enforced. |
+
+### STT (Speech-to-Text)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `STT_PROVIDER` | `none` | `openai` or `none`. When `none`, `POST /api/stt` returns 501. |
+| `STT_API_KEY` | -- | Overrides `OPENAI_API_KEY` for STT; falls back to `OPENAI_API_KEY` if unset. |
+| `STT_BASE_URL` | -- | Custom Whisper-compatible endpoint. |
+| `STT_MODEL` | `whisper-1` | Whisper model to use. |
+
+### TTS (Text-to-Speech)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `TTS_PROVIDER` | `none` | `openai` or `none`. When `none`, `POST /api/tts` returns 501. |
+| `TTS_API_KEY` | -- | Overrides `OPENAI_API_KEY` for TTS; falls back to `OPENAI_API_KEY` if unset. |
+| `TTS_BASE_URL` | -- | Custom OpenAI-compatible TTS endpoint. |
+| `TTS_MODEL` | `tts-1` | TTS model to use. |
+| `TTS_VOICE` | `alloy` | Voice: `alloy`, `echo`, `fable`, `onyx`, `nova`, or `shimmer`. |
 
 ---
 
@@ -57,8 +93,8 @@ LLM_MODEL=claude-haiku-4-5-20251001    # default -- fast and cost-effective
 ```
 
 Other Anthropic models you can use:
-- `claude-sonnet-4-20250514` -- more capable, slower, higher cost
-- `claude-opus-4-20250514` -- most capable, slowest
+- `claude-sonnet-4-6` -- more capable, slower, higher cost
+- `claude-opus-4-6` -- most capable, slowest
 
 > **Tip:** Haiku is recommended for home automation. It is fast enough for voice interactions and handles tool calls well. Sonnet and Opus are overkill for most smart home tasks.
 
@@ -116,6 +152,23 @@ OLLAMA_BASE_URL=http://host.docker.internal:11434/v1
 
 ---
 
+## Device Overrides
+
+Some devices report capabilities that don't match their actual wiring. Use `DEVICE_OVERRIDES` to fix specific entities:
+
+```bash
+# Gledopto wired as RGB-only — use rgb_color for white instead of color_temp_kelvin
+DEVICE_OVERRIDES={"light.gledopto_gl_c_008p": {"whiteMethod": "rgb_white"}}
+```
+
+Override fields:
+- `whiteMethod`: `"color_temp"` | `"rgbw"` | `"rgb_white"` | `"none"`
+- `colorMethod`: `"rgb_color"` | `"xy_color"` | `"hs_color"` | `"none"`
+
+Only specify what needs changing -- unspecified fields use auto-detected values.
+
+---
+
 ## Custom Prompt
 
 You can customize the AI's personality and behavior without modifying the core system prompt. Your custom prompt **replaces the default identity line** at the top of the system prompt, giving it maximum authority over persona and tone. The built-in capabilities (tool usage, memory instructions, response style) are appended automatically after your prompt.
@@ -158,22 +211,7 @@ If a per-request prompt is provided, it overrides the HA integration prompt, whi
 
 In those tools, the system prompt is the **entire** system prompt -- you control everything. In Home Mind, your custom prompt replaces only the identity/persona section at the top of a larger prompt that also includes smart home tool instructions, memory guidelines, and dynamic context (current time, remembered facts). You are defining the persona, not replacing the whole system.
 
-### Example Custom Prompts
-
-**Friendly assistant:**
-```
-You are Ada, a friendly smart home assistant. You use a warm, conversational tone and occasionally make gentle jokes.
-```
-
-**Concise and professional:**
-```
-You are a professional home automation assistant. Be precise, data-driven, and avoid unnecessary pleasantries. Lead with facts.
-```
-
-**Character with personality:**
-```
-You are JARVIS, an AI butler modeled after the one from Iron Man. You are polished, slightly witty, and address the user as "sir" or "ma'am".
-```
+See [Custom Prompts](Custom-Prompts) for tested examples at different prompt sizes.
 
 ---
 

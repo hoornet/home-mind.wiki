@@ -48,27 +48,30 @@ User sends message
 1. Load facts from Shodh (semantic search, query = current message)
         |
         v
-2. Build system prompt
+2. Refresh DeviceScanner + TopologyScanner if stale (parallel)
+        |
+        v
+3. Build system prompt
    - Static part: identity (or custom prompt) + tool/memory instructions
-   - Dynamic part: current date/time + retrieved facts
+   - Dynamic part: current date/time + retrieved facts + home layout + device cheat sheet
    - Anthropic: static part marked with cache_control: ephemeral
    - OpenAI/Ollama: plain text string
         |
         v
-3. Load conversation history (in-memory Map, keyed by conversationId)
+4. Load conversation history (keyed by conversationId)
         |
         v
-4. Send to LLM with tools (streaming)
+5. Send to LLM with tools (streaming)
    - Tool loop: if the LLM calls tools, execute them in parallel, send results back
    - Repeat until the LLM produces a final text response
         |
         v
-5. Fire-and-forget: extract facts from the conversation
+6. Fire-and-forget: extract facts from the conversation
    - Runs asynchronously, does not block the response
    - Extracts new facts, identifies old facts to replace
         |
         v
-6. Return response to caller
+7. Return response to caller
    - /api/chat: full JSON response
    - /api/chat/stream: SSE events (chunk, done, error)
 ```
@@ -86,9 +89,9 @@ Both calls use the same model (`LLM_MODEL`). The provider is selected at startup
 // llm/factory.ts (simplified)
 switch (config.llmProvider) {
   case "anthropic":
-    return new LLMClient(config, memory, extractor, ha);
+    return new LLMClient(config, memory, conversations, extractor, ha, scanner, topology);
   case "openai":
-    return new OpenAIChatEngine(config, memory, extractor, ha);
+    return new OpenAIChatEngine(config, memory, conversations, extractor, ha, scanner, topology);
   case "ollama":
     // Reuses OpenAIChatEngine with Ollama's OpenAI-compatible endpoint
     return new OpenAIChatEngine({ ...config, openaiApiKey: "ollama", openaiBaseUrl: ollamaUrl }, ...);
@@ -96,6 +99,35 @@ switch (config.llmProvider) {
 ```
 
 Ollama reuses the OpenAI implementation because Ollama exposes an OpenAI-compatible API at `/v1`.
+
+## Home Layout Index
+
+`TopologyScanner` (`ha/topology-scanner.ts`) runs at startup and every 30 minutes. It uses the HA template API (`POST /api/template`) with a single Jinja2 query that calls `floors()`, `floor_name()`, `floor_areas()`, `area_name()`, `area_entities()`, and `areas()` (available since HA 2024.4).
+
+The template returns a JSON structure with all floors, their areas, and each area's entities. Unassigned areas (not on any floor) are derived by exclusion -- areas not returned by any `floor_areas()` call.
+
+The result is formatted as a markdown section and injected into every system prompt:
+
+```
+## Home Layout (auto-detected from Home Assistant)
+
+**Ground Floor**
+- Living Room: climate.living_room_radiator, light.living_room_main, ...
+**First Floor**
+- Bedroom: climate.bedroom_radiator, light.bedroom_main, ...
+```
+
+This gives the LLM spatial awareness without tool calls -- it knows which floor and room every device belongs to before reasoning begins. If the template API fails (older HA, network error), the scanner logs a warning and injects nothing.
+
+## Device Capability Index
+
+`DeviceScanner` (`ha/device-scanner.ts`) runs at startup and every 30 minutes. It fetches all `light.*` entities, reads their `supported_color_modes` attributes, and builds `DeviceCapabilityProfile` objects with pre-computed `whiteMethod` and `colorMethod`.
+
+**White method precedence**: `rgbw`/`rgbww` → `rgbw_color: [0,0,0,255]`; `color_temp` → `color_temp_kelvin`; `rgb`/`xy`/`hs` → `rgb_color: [255,255,255]`; else → none.
+
+The result is formatted as a markdown cheat sheet and injected into every system prompt, so the LLM reads exact color control params directly without needing to discover them via tool calls.
+
+`DEVICE_OVERRIDES` env var (JSON) allows per-entity overrides for devices with incorrect HA-reported modes. Overrides are applied after auto-detection.
 
 ## Memory Architecture
 
@@ -142,17 +174,24 @@ Facts are stored with these properties:
 | `reinforce` | `POST /api/reinforce` | Hebbian learning -- strengthen retrieved facts |
 | `forget` | `POST /api/forget` | Delete a specific memory |
 
+### Conversation History
 
-### Conversation History (In-Memory)
+Short-term conversation context stored via `IConversationStore`:
 
-Short-term conversation context is stored in a `Map<string, ConversationMessage[]>` inside `ShodhMemoryStore`:
+- **In-memory** (default): `Map<string, ConversationMessage[]>`, lost on restart
+- **SQLite** (set `CONVERSATION_STORAGE=sqlite`): Persistent via `better-sqlite3`
 
+Both backends:
 - Keyed by `conversationId`
 - Maximum 20 messages per conversation
-- **Lost on server restart** (intentional -- long-term memory is in Shodh)
-- Cleaned up after 24 hours of inactivity
+- Support listing conversations per user and deletion
 
-This enables multi-turn conversations where the AI remembers what was said earlier in the same session.
+### Memory Cleanup Job
+
+`MemoryCleanupJob` runs every 6 hours (configurable via `MEMORY_CLEANUP_INTERVAL_HOURS`):
+- Deletes garbage facts that slipped past extraction filters (transient states, device spec dumps, command echoes)
+- Pattern-based filtering defined in `fact-patterns.ts`
+- Cleans up stale conversation messages
 
 ### Entity Cache (HomeAssistantClient)
 
@@ -222,13 +261,15 @@ The system prompt is assembled from multiple pieces for each request:
 │  - When to use tools vs answer directly  │
 │  - How to handle "remember..." requests  │
 │  - Tool usage guidelines                 │
+│  - Light control tips                    │
 │  - Response style rules                  │
 ├──────────────────────────────────────────┤
 │  Dynamic Context                         │  ← Changes every request
 │                                          │
 │  - Current date/time                     │
 │  - Retrieved facts for this user         │
-│    (semantically relevant to the query)  │
+│  - Home layout (floor/room/entity map)   │
+│  - Device capability cheat sheet         │
 └──────────────────────────────────────────┘
 ```
 
@@ -267,11 +308,17 @@ The extractor strips markdown code fences from the LLM response before parsing J
 |--------|----------|-------------|
 | `POST` | `/api/chat` | Send a message, get full response |
 | `POST` | `/api/chat/stream` | Send a message, get SSE stream |
+| `POST` | `/api/stt` | Transcribe audio (multipart). Returns `{ text }`. 501 if disabled. |
+| `POST` | `/api/tts` | Synthesize speech (JSON `{ text }`). Returns `audio/mpeg`. 501 if disabled. |
 | `GET` | `/api/health` | Health check |
 | `GET` | `/api/memory/:userId` | List user's stored facts |
 | `POST` | `/api/memory/:userId/facts` | Add a fact manually |
 | `DELETE` | `/api/memory/:userId` | Clear all facts for a user |
 | `DELETE` | `/api/memory/:userId/facts/:factId` | Delete a specific fact |
+| `GET` | `/api/conversations/:userId` | List conversations for a user |
+| `GET` | `/api/conversations/:userId/:conversationId` | Get conversation messages |
+| `DELETE` | `/api/conversations/:userId/:conversationId` | Delete a conversation |
+| `GET` | `/api/admin/conversations` | All users + conversation summaries (auth required) |
 
 ### Chat Request Body
 
@@ -304,21 +351,28 @@ All fields except `message` are optional.
 1. Load and validate config from environment variables (Zod schema)
 2. Create Shodh Memory client
 3. Check Shodh health -- **exit with code 1 if unhealthy**
-4. Create LLM provider (chat engine + fact extractor) via factory
-5. Create Home Assistant client
-6. Start Express server on configured port
+4. Create conversation store (in-memory or SQLite)
+5. Create LLM provider (chat engine + fact extractor) via factory
+6. Create Home Assistant client
+7. Scan device capabilities and home layout (in parallel)
+8. Initialize STT and TTS services (if configured)
+9. Start Express server on configured port
+10. Start periodic memory cleanup job
 
 ### Graceful Shutdown
 
 On `SIGTERM` or `SIGINT`:
-1. Close the memory store (clears in-memory conversation history)
-2. Exit cleanly
+1. Stop cleanup job
+2. Close conversation store
+3. Close memory store
+4. Exit cleanly
 
 ## Key Source Files
 
 | File | Purpose |
 |------|---------|
 | `src/config.ts` | Zod schema, env var loading |
+| `src/index.ts` | Startup sequence, Express app |
 | `src/llm/factory.ts` | Provider selection (Anthropic/OpenAI/Ollama) |
 | `src/llm/client.ts` | Anthropic chat engine |
 | `src/llm/openai-client.ts` | OpenAI/Ollama chat engine |
@@ -329,4 +383,9 @@ On `SIGTERM` or `SIGINT`:
 | `src/memory/extractor.ts` | Anthropic fact extractor |
 | `src/memory/openai-extractor.ts` | OpenAI/Ollama fact extractor |
 | `src/ha/client.ts` | Home Assistant REST client |
+| `src/ha/device-scanner.ts` | Device capability index (light profiles) |
+| `src/ha/topology-scanner.ts` | Home layout index (floor/room/entity map) |
+| `src/stt/stt-service.ts` | OpenAI Whisper STT service |
+| `src/tts/tts-service.ts` | OpenAI TTS service |
+| `src/jobs/memory-cleanup.ts` | Periodic garbage fact cleanup |
 | `src/llm/interface.ts` | `IChatEngine` and `IFactExtractor` interfaces |

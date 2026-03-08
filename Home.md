@@ -9,6 +9,8 @@ Home Mind adds learning capabilities, persistent memory, and voice control to yo
 - **Learns from you** -- Tell it "100 ppm NOx is normal for my home" once, and it remembers across all future conversations.
 - **Controls your devices** -- Turn lights on/off, adjust thermostats, query sensors, and analyze history through natural language.
 - **Works with voice** -- Integrates with Home Assistant Assist for hands-free voice control via the Wyoming protocol.
+- **Knows your home layout** -- Reads floor/room assignments from HA and injects them into every prompt, so the AI always knows which floor a device is on.
+- **Knows your lights** -- Pre-scans light capabilities at startup so the AI always uses the right color params on the first try.
 - **Runs locally** -- Self-hosted with Docker Compose. Your data stays on your network.
 - **Supports multiple LLM providers** -- Anthropic (Claude), OpenAI, or Ollama for fully local inference.
 
@@ -38,11 +40,12 @@ Home Mind sits between Home Assistant and a large language model. It enriches ev
 | [Installation](Installation) | Step-by-step setup guide (Docker, HA integration, verification) |
 | [Configuration](Configuration) | All environment variables, LLM provider setup, custom prompts |
 | [Architecture](Architecture) | Technical deep-dive for contributors (request flow, memory, tools) |
+| [Custom Prompts](Custom-Prompts) | Prompt writing guide with tested examples |
 | [Troubleshooting](Troubleshooting) | Common issues, log inspection, provider-specific tips |
 
 ## Project Status
 
-**Current Version:** 0.11.1
+**Current Version:** 0.13.0
 
 Completed:
 - Voice control via HA Assist
@@ -51,6 +54,13 @@ Completed:
 - HACS integration for easy HA installation
 - Multi-LLM provider support (Anthropic, OpenAI, Ollama)
 - Custom system prompt (AI personality customization)
+- Persistent conversation history (SQLite)
+- Automatic memory cleanup (low-confidence fact pruning)
+- Device Capability Index (pre-scanned light params, no per-request re-discovery)
+- Per-entity device overrides (`DEVICE_OVERRIDES`) for firmware quirks
+- Home Layout Index (floor/room awareness via HA template API)
+- Server-side STT (`POST /api/stt`, OpenAI Whisper)
+- Server-side TTS (`POST /api/tts`, OpenAI TTS API)
 
 Planned:
 - Multi-user support (OIDC)
